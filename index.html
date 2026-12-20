@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f3a5f">
+<title>Scan Label CATL</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h2v14H3zM7 5h1v14H7zM10 5h2v14h-2zM14 5h1v14h-1zM17 5h1v14h-1zM20 5h1v14h-1z"/></svg>
+    <div><h1>Scan Label CATL</h1><p>Foto label → Excel format TJ PRIOK</p></div>
+  </div>
+  <div id="engine" class="chip wait">Menyiapkan pembaca…</div>
+</header>
+
+<div id="fileWarn" class="banner bad" hidden>
+  Aplikasi harus dibuka lewat <b>BUKA APLIKASI.bat</b> (laptop) atau alamat yang ditampilkan di jendela server — bukan dengan klik dua kali <i>index.html</i>.
+</div>
+<div id="engineErr" class="banner bad" hidden></div>
+
+<nav class="tabs" id="tabs" aria-label="Daftar container"></nav>
+
+<main>
+  <section class="card" id="infoCard">
+    <div class="card-h">
+      <input id="contName" class="name" aria-label="Nama sheet / container" spellcheck="false">
+      <button class="ghost small" id="btnInfo" aria-expanded="true">Data container ▾</button>
+    </div>
+    <div id="infoBody">
+      <p class="hint">Diisi sekali, berlaku untuk semua baris di sheet ini. <b>Kosongkan jika belum tahu</b> — kolomnya di Excel ikut kosong.</p>
+      <div class="grid">
+        <label>Container No. <small>货柜号</small><input data-info="cntr" placeholder="mis. SEGU4183742" autocapitalize="characters" spellcheck="false"></label>
+        <label>BL No. <small>提单号</small><input data-info="bl" placeholder="mis. COAU6474733770" autocapitalize="characters" spellcheck="false"></label>
+        <label>Inbound Vehicle <small>入库车辆信息</small><input data-info="veh" placeholder="mis. B9429VZ" autocapitalize="characters" spellcheck="false"></label>
+        <label>Storage Location <small>库位</small><input data-info="loc" placeholder="mis. G1" autocapitalize="characters" spellcheck="false"></label>
+        <label>Warehouse Entry Date <small>入库日期</small>
+          <span class="inrow"><input type="date" data-info="date"><button class="ghost small" type="button" id="btnToday">Hari ini</button></span></label>
+        <label>Time <small>时间</small><input type="time" data-info="time"></label>
+        <label>Qty per label (Pallets) <small>数量</small><input data-info="qty" inputmode="numeric" placeholder="kosong"></label>
+        <label>Jumlah baris di Excel <small>(pallet)</small><input data-info="pallets" inputmode="numeric" placeholder="40"></label>
+        <label class="wide">Warehouse Address <small>仓库地址</small><input data-info="addr" placeholder="kosong"></label>
+      </div>
+    </div>
+  </section>
+
+  <section class="actions">
+    <label class="big primary" for="inCam">
+      <svg viewBox="0 0 24 24"><path d="M9 4 7.2 6H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-3.2L15 4H9zm3 5a4 4 0 1 1 0 8 4 4 0 0 1 0-8z"/></svg>
+      <span>Foto Label</span><small>kamera HP</small></label>
+    <label class="big" for="inPick">
+      <svg viewBox="0 0 24 24"><path d="M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm1 12h14l-4.5-6-3.5 4.5-2.5-3L5 17z"/></svg>
+      <span>Pilih Foto</span><small>bisa banyak sekaligus</small></label>
+    <input id="inCam" type="file" accept="image/*" capture="environment" hidden>
+    <input id="inPick" type="file" accept="image/*" multiple hidden>
+    <div class="drop" id="drop">atau <b>seret foto ke sini</b> / tempel (Ctrl+V)</div>
+  </section>
+
+  <section id="queue" class="queue" hidden>
+    <div class="qtext" id="qtext"></div>
+    <div class="bar"><i id="qbar"></i></div>
+  </section>
+
+  <section class="card">
+    <div class="card-h">
+      <div class="sum" id="sum"></div>
+      <label class="tog"><input type="checkbox" id="onlyCek"> hanya yang perlu dicek</label>
+    </div>
+    <div class="legend">
+      <span class="lg bc">barcode</span><span class="lg ok">terbaca</span><span class="lg cek">ragu – cek</span>
+      <span class="lg koreksi">dikoreksi</span><span class="lg beda">beda/dobel</span><span class="lg manual">diisi manual</span><span class="lg kosong">kosong</span>
+    </div>
+    <div class="thead" aria-hidden="true">
+      <span>No.</span><span>Foto</span><span>ID</span><span>Batch Number<br><small>批次 B/N</small></span><span>Material P/N<br><small>物料P/N</small></span>
+      <span>Supplier Batch<br><small>供应商批次</small></span><span>Production Date<br><small>生产时间</small></span><span></span>
+    </div>
+    <div id="rows" class="rows"></div>
+    <div class="empty" id="emptyMsg">Belum ada label. Tekan <b>Foto Label</b> atau <b>Pilih Foto</b>.</div>
+    <div class="rowbtns">
+      <button class="ghost" id="btnAddRow">+ Baris kosong (isi manual)</button>
+    </div>
+  </section>
+
+  <section class="card export">
+    <label class="tog"><input type="checkbox" id="markRed" checked> Tandai <b style="color:#c00000">merah</b> isian yang perlu dicek di Excel</label>
+    <button class="big primary wide" id="btnExport">
+      <svg viewBox="0 0 24 24"><path d="M12 3v10.6l3.3-3.3 1.4 1.4L12 16.4l-4.7-4.7 1.4-1.4 3.3 3.3V3h2zM5 19h14v2H5z"/></svg>
+      <span>Unduh Excel</span><small>format TJ PRIOK · semua container</small></button>
+  </section>
+
+  <section class="card" id="phoneCard" hidden>
+    <h2>Pakai di HP</h2>
+    <p>Sambungkan HP ke <b>WiFi yang sama</b> dengan laptop ini, lalu scan QR atau buka alamat:</p>
+    <div class="phone"><div id="qr"></div><div><code id="lanUrl"></code><p class="hint">Laptop harus tetap menyala &amp; jendela server jangan ditutup.</p></div></div>
+  </section>
+
+  <section class="card small-print">
+    <details>
+      <summary>Petunjuk singkat</summary>
+      <ol>
+        <li>Isi <b>Data container</b> (boleh dikosongkan). Satu container = satu sheet di Excel.</li>
+        <li>Foto label satu per satu (<b>Foto Label</b>) atau pilih banyak foto sekaligus (<b>Pilih Foto</b>), mis. dari WhatsApp.</li>
+        <li>ID &amp; P/N dibaca dari barcode; Batch, Supplier Batch &amp; tanggal dibaca dari tulisan.</li>
+        <li>Kotak <b>kuning/oranye/merah</b> = cek dengan label fisik (ketuk foto untuk memperbesar). Kotak abu-abu = tidak terbaca, isi manual.</li>
+        <li>Foto dobel (ID sama) otomatis digabung, bukan jadi baris baru. Foto yang bukan label dilewati.</li>
+        <li>Tekan <b>Unduh Excel</b>. Data tersimpan otomatis di perangkat ini sampai Anda tekan <b>Mulai Baru</b>.</li>
+      </ol>
+    </details>
+    <div class="danger">
+      <button class="ghost small" id="btnDelCont">Hapus container ini</button>
+      <button class="ghost small" id="btnReset">Mulai Baru (hapus semua)</button>
+    </div>
+  </section>
+</main>
+
+<div id="viewer" class="viewer" hidden>
+  <div class="vbar"><span id="vtitle"></span><button id="vzoom" class="ghost small">Perbesar</button><button id="vclose" class="ghost small">Tutup ✕</button></div>
+  <div class="vbody" id="vbody"><img id="vimg" alt="Foto label"></div>
+</div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script src="lib/exceljs.min.js"></script>
+<script src="lib/qrcode.js"></script>
+<script src="ocr-core.js"></script>
+<script src="excel.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
