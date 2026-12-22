@@ -122,6 +122,16 @@
   <div class="vbar"><span id="vtitle"></span><button id="vzoom" class="ghost small">Perbesar</button><button id="vclose" class="ghost small">Tutup ✕</button></div>
   <div class="vbody" id="vbody"><img id="vimg" alt="Foto label"></div>
 </div>
+<div id="expSheet" class="expsheet" hidden>
+  <div class="expbox">
+    <h2>Excel siap</h2>
+    <p class="hint" id="expName"></p>
+    <button class="big primary wide" id="expShare" type="button"><span>Bagikan</span><small>WhatsApp / Email / Drive</small></button>
+    <button class="big wide" id="expSave" type="button"><span>Simpan ke HP</span><small>folder Download</small></button>
+    <p class="hint" id="expMsg" aria-live="polite"></p>
+    <button class="ghost wide" id="expClose" type="button">Tutup</button>
+  </div>
+</div>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
 <script src="lib/exceljs.min.js"></script>

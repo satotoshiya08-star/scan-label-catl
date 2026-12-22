@@ -128,3 +128,11 @@ code{background:#eef2f7;padding:6px 8px;border-radius:6px;font-size:15px;word-br
   .toast{bottom:86px}
 }
 @media (max-width:420px){.big{min-height:84px}.big span{font-size:15px}}
+
+.expsheet{position:fixed;inset:0;z-index:55;background:rgba(10,14,20,.55);display:flex;align-items:flex-end;justify-content:center}
+.expbox{background:#fff;border-radius:16px 16px 0 0;padding:16px 16px max(16px,env(safe-area-inset-bottom));width:100%;max-width:520px}
+.expbox h2{margin:0 0 4px;font-size:18px}
+.expbox .big{margin-top:10px;width:100%;font:inherit;border:1px solid var(--line)}
+.expbox .big.primary{border:0}
+.expbox .ghost.wide{width:100%;margin-top:6px}
+#expName{word-break:break-all}

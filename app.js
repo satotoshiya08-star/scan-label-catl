@@ -448,16 +448,36 @@
       const tag = conts.length === 1 && conts[0].info.cntr ? ' - ' + conts[0].info.cntr : '';
       const name = `Data Label CATL${tag} - ${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}${p2(d.getMinutes())}.xlsx`;
       const blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-      const file = (typeof File !== 'undefined') ? new File([blob], name, { type: blob.type }) : null;
-      if (file && navigator.canShare && navigator.canShare({ files: [file] }) && /Android|iPhone|iPad/i.test(navigator.userAgent) && confirm('Bagikan Excel (WhatsApp/Email/Drive)?\nPilih "Batal" untuk menyimpan ke folder Download.')) {
-        try { await navigator.share({ files: [file], title: name }); return; } catch (e) { if (e.name === 'AbortError') return; }
-      }
-      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
-      document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-      toast('Excel diunduh: ' + name);
+      lastExport = { blob, name };
+      if (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) openExportSheet();   // HP: pilih Bagikan / Simpan dengan ketukan sendiri
+      else { saveExport(); toast('Excel diunduh ke folder Download: ' + name); }
     } catch (e) {
       toast('Gagal membuat Excel: ' + e.message);
     } finally { btn.disabled = false; }
+  }
+
+  // ---- serah-terima file Excel (di HP harus lewat ketukan langsung supaya tidak diblokir browser/APK)
+  let lastExport = null;
+  function openExportSheet() {
+    const canShare = (() => { try { const f = new File([lastExport.blob], lastExport.name, { type: lastExport.blob.type }); return !!(navigator.canShare && navigator.canShare({ files: [f] })); } catch (e) { return false; } })();
+    $('#expName').textContent = lastExport.name;
+    $('#expShare').hidden = !canShare;
+    $('#expMsg').textContent = '';
+    $('#expSheet').hidden = false;
+  }
+  function saveExport() {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(lastExport.blob); a.download = lastExport.name; a.rel = 'noopener';
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  }
+  async function shareExport() {
+    const f = new File([lastExport.blob], lastExport.name, { type: lastExport.blob.type });
+    try { await navigator.share({ files: [f], title: lastExport.name }); $('#expMsg').textContent = 'Terkirim / dibagikan.'; }
+    catch (e) { if (e.name !== 'AbortError') $('#expMsg').textContent = 'Tidak bisa membagikan (' + e.message + '). Pakai "Simpan ke HP".'; }
+  }
+  function bindExportSheet() {
+    $('#expShare').addEventListener('click', shareExport);
+    $('#expSave').addEventListener('click', () => { saveExport(); $('#expMsg').textContent = 'Disimpan ke folder Download HP (cek notifikasi unduhan / aplikasi File > Download).'; });
+    $('#expClose').addEventListener('click', () => { $('#expSheet').hidden = true; });
   }
 
   let tT = null;
@@ -482,7 +502,7 @@
 
   // ------------------------------------------------------------ mulai
   async function boot() {
-    bind();
+    bind(); bindExportSheet();
     await DB.open();
     try {
       const st = await DB.get('kv', 'state');
