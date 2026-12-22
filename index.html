@@ -14,7 +14,7 @@
 <header class="top">
   <div class="brand">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h2v14H3zM7 5h1v14H7zM10 5h2v14h-2zM14 5h1v14h-1zM17 5h1v14h-1zM20 5h1v14h-1z"/></svg>
-    <div><h1>Scan Label CATL</h1><p>Foto label → Excel format TJ PRIOK</p></div>
+    <div><h1>Scan Label CATL</h1><p>Foto label → Excel Summary &amp; Detail</p></div>
   </div>
   <div id="engine" class="chip wait">Menyiapkan pembaca…</div>
 </header>
@@ -41,12 +41,21 @@
         <label>Storage Location <small>库位</small><input data-info="loc" placeholder="mis. G1" autocapitalize="characters" spellcheck="false"></label>
         <label>Warehouse Entry Date <small>入库日期</small>
           <span class="inrow"><input type="date" data-info="date"><button class="ghost small" type="button" id="btnToday">Hari ini</button></span></label>
-        <label>Time <small>时间</small><input type="time" data-info="time"></label>
         <label>Qty per label (Pallets) <small>数量</small><input data-info="qty" inputmode="numeric" placeholder="kosong"></label>
         <label>Jumlah baris di Excel <small>(pallet)</small><input data-info="pallets" inputmode="numeric" placeholder="40"></label>
-        <label class="wide">Warehouse Address <small>仓库地址</small><input data-info="addr" placeholder="kosong"></label>
+        <label>Gudang <small>(judul tanggal)</small><input data-info="gudang" placeholder="mis. Gudang T6"></label>
+        <label>Jenis barang <small>(judul tanggal)</small><input data-info="barang" placeholder="mis. Graphite"></label>
+        <label class="wide">Warehouse Address <small>仓库地址</small><input data-info="addr" placeholder="mis. T6 - Zona G"></label>
       </div>
     </div>
+  </section>
+
+  <section class="card" id="docCard">
+    <div class="card-h"><h2 style="margin:0">Foto Dokumentasi</h2><span class="hint" id="docSum" style="margin:0"></span></div>
+    <p class="hint">Ketuk 📷 untuk memotret tiap jenis foto (boleh lebih dari 1). Foto label pallet ada di bawah.</p>
+    <div class="docs" id="docs"></div>
+    <input id="inDoc" type="file" accept="image/*" capture="environment" hidden>
+    <input id="inDocPick" type="file" accept="image/*" multiple hidden>
   </section>
 
   <section class="actions">
@@ -90,7 +99,19 @@
     <label class="tog"><input type="checkbox" id="markRed" checked> Tandai <b style="color:#c00000">merah</b> isian yang perlu dicek di Excel</label>
     <button class="big primary wide" id="btnExport">
       <svg viewBox="0 0 24 24"><path d="M12 3v10.6l3.3-3.3 1.4 1.4L12 16.4l-4.7-4.7 1.4-1.4 3.3 3.3V3h2zM5 19h14v2H5z"/></svg>
-      <span>Unduh Excel</span><small>format TJ PRIOK · semua container</small></button>
+      <span>Unduh Excel</span><small>Summary &amp; Detail · semua container & tanggal</small></button>
+  </section>
+
+  <section class="card send">
+    <h2>Kirim ke Laptop</h2>
+    <p class="hint" style="margin-top:0">Foto asli + REKAP_BARANG.xlsx + DOKUMENTASI_CONTAINER.pdf masuk otomatis ke folder container di laptop. Kirim ulang = menambah & memperbarui (foto lama tidak dihapus).</p>
+    <button class="big send-btn wide" id="btnSend" type="button" hidden>
+      <svg viewBox="0 0 24 24"><path d="M2 21l21-9L2 3v7l15 2-15 2z"/></svg>
+      <span id="btnSendLbl">Kirim ke Laptop</span><small id="btnSendSub"></small></button>
+    <p class="hint" id="sendHint">Kirim ke laptop hanya bisa bila aplikasi dibuka dari <b>alamat laptop</b> (http://IP-laptop:8775) di WiFi yang sama. Dari sini Anda tetap bisa mengunduh PDF dokumentasi lalu membagikannya.</p>
+    <div class="queue" id="sendProg" hidden><div class="qtext" id="sendProgTxt"></div><div class="bar"><i id="sendBar"></i></div><button class="ghost small" id="btnSendCancel" type="button" style="margin-top:8px">Batal</button></div>
+    <p class="hint" id="sendStatus"></p>
+    <button class="ghost" id="btnPdf" type="button">Unduh PDF dokumentasi</button>
   </section>
 
   <section class="card" id="phoneCard" hidden>
@@ -136,7 +157,9 @@
 
 <script src="lib/exceljs.min.js"></script>
 <script src="lib/qrcode.js"></script>
+<script src="lib/jspdf.umd.min.js"></script>
 <script src="ocr-core.js"></script>
+<script src="lib/fflate.min.js"></script>
 <script src="excel.js"></script>
 <script src="app.js"></script>
 </body>

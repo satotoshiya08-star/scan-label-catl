@@ -6,17 +6,19 @@
   const F5 = ['id', 'batch', 'pn', 'supp', 'date'];
   const FNAME = { id: 'ID', batch: 'Batch Number', pn: 'Material P/N', supp: 'Supplier Batch', date: 'Production Date' };
   const PH = { id: 'ID – isi manual', batch: 'isi manual', pn: 'isi manual', supp: 'isi manual', date: 'yyyy.mm.dd' };
-  const INFO_DEFAULT = { cntr: '', bl: '', veh: '', loc: '', date: '', time: '', qty: '1', pallets: '40', addr: '' };
+  const INFO_DEFAULT = { cntr: '', bl: '', veh: '', loc: '', date: '', time: '', qty: '1', pallets: '40', addr: '', gudang: '', barang: '' };
+  const todayISO = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 
   // ------------------------------------------------------------ data
   let S = { conts: [], active: null, next: 1 };
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   const cont = () => S.conts.find(c => c.id === S.active) || S.conts[0];
+  function nextSeq(c) { if (!c.nextSeq) c.nextSeq = c.rows.reduce((m, r) => Math.max(m, r.seq || 0), 0) + 1; return c.nextSeq++; }
   function newCont() {
     const n = S.conts.length + 1;
     let name = 'Container ' + n, k = n;
     while (S.conts.some(c => c.name === name)) name = 'Container ' + (++k);
-    const c = { id: uid(), name, info: Object.assign({}, INFO_DEFAULT), rows: [] };
+    const c = { id: uid(), name, info: Object.assign({}, INFO_DEFAULT, { date: todayISO() }), rows: [], docs: [], nextSeq: 1 };
     S.conts.push(c); S.active = c.id; return c;
   }
 
@@ -26,9 +28,10 @@
     open() {
       return new Promise((res) => {
         if (!('indexedDB' in window)) return res(null);
-        const rq = indexedDB.open('catl-scan', 1);
-        rq.onupgradeneeded = () => { const d = rq.result; d.createObjectStore('kv'); d.createObjectStore('photos'); };
-        rq.onsuccess = () => { this.db = rq.result; res(this.db); };
+        const rq = indexedDB.open('catl-scan', 2);
+        rq.onupgradeneeded = () => { const d = rq.result; for (const n of ['kv', 'photos', 'orig']) if (!d.objectStoreNames.contains(n)) d.createObjectStore(n); };
+        rq.onblocked = () => { const b = document.querySelector('#engineErr'); if (b) { b.hidden = false; b.textContent = 'Aplikasi versi lama masih terbuka di tab/jendela lain. Tutup tab itu, lalu muat ulang halaman ini.'; } };
+        rq.onsuccess = () => { this.db = rq.result; this.db.onversionchange = () => { this.db.close(); stale = true; const b = document.querySelector('#engineErr'); if (b) { b.hidden = false; b.textContent = 'Aplikasi diperbarui di tab lain – muat ulang halaman ini.'; } }; res(this.db); };
         rq.onerror = () => res(null);
       });
     },
@@ -40,6 +43,7 @@
       });
     },
     get(store, k) { return this.tx(store, 'readonly', st => st.get(k)); },
+    keys(store) { return this.tx(store, 'readonly', st => st.getAllKeys()); },
     put(store, k, v) { return this.tx(store, 'readwrite', st => st.put(v, k)); },
     del(store, k) { return this.tx(store, 'readwrite', st => st.delete(k)); },
     clear(store) { return this.tx(store, 'readwrite', st => st.clear()); },
@@ -58,7 +62,7 @@
     if (stale) return;
     clearTimeout(saveT);
     saveT = setTimeout(() => {
-      const clean = { conts: S.conts.map(c => ({ id: c.id, name: c.name, info: c.info, rows: c.rows.filter(r => !r.proc) })), active: S.active, next: S.next };
+      const clean = { conts: S.conts.map(c => ({ id: c.id, name: c.name, info: c.info, rows: c.rows.filter(r => !r.proc), docs: c.docs || [], sent: c.sent || null })), active: S.active, next: S.next };
       DB.put('kv', 'state', JSON.parse(JSON.stringify(clean))).then(() => { if (BC) BC.postMessage({ type: 'saved', tab: TAB }); })
         .catch(e => toast('Gagal menyimpan: ' + e.message));
     }, 250);
@@ -138,7 +142,7 @@
     if (!files.length) return toast('Tidak ada file gambar.');
     const c = cont();
     for (const f of files) {
-      const r = { id: uid(), proc: true, step: 'antri', file: f.name || 'foto', base: { data: {}, src: {}, conf: {} }, data: {}, src: {}, conf: {}, flag: {}, orig: {} };
+      const r = { id: uid(), seq: nextSeq(c), proc: true, step: 'antri', file: f.name || 'foto', base: { data: {}, src: {}, conf: {} }, data: {}, src: {}, conf: {}, flag: {}, orig: {} };
       c.rows.push(r);
       Q.push({ file: f, contId: c.id, rowId: r.id, scroll: files.length === 1 });
     }
@@ -158,11 +162,12 @@
         const p = await prepImage(job.file);
         row.thumb = p.thumb; row.photo = row.id;
         await DB.put('photos', row.id, p.preview).catch(() => {});
+        if (UP.ok) await DB.put('orig', row.id, job.file).catch(() => {});   // foto asli untuk dikirim ke laptop
         paintProc(row);
         if (W.broken) throw new Error('pembaca tidak aktif');
         const m = await readInWorker(row.id, p.img);
         if (m.error) throw new Error(m.error);
-        if (!c.rows.includes(row)) { DB.del('photos', row.id).catch(() => {}); continue; }   // baris sudah dihapus
+        if (!c.rows.includes(row)) { DB.del('photos', row.id).catch(() => {}); DB.del('orig', row.id).catch(() => {}); continue; }   // baris sudah dihapus
         applyResult(c, row, m.result);
       } catch (e) {
         row.proc = false; row.note = 'Gagal dibaca (' + e.message + ') – isi manual atau foto ulang.'; row.warn = true;
@@ -192,7 +197,7 @@
     row.proc = false; delete row.step;
     const filled = F5.filter(f => res.data[f]);
     if (!res.isLabel && filled.length <= 1 && !res.data.id) {
-      c.rows.splice(c.rows.indexOf(row), 1); DB.del('photos', row.id).catch(() => {});
+      c.rows.splice(c.rows.indexOf(row), 1); DB.del('photos', row.id).catch(() => {}); DB.del('orig', row.id).catch(() => {});
       toast('Dilewati: "' + row.file + '" bukan foto label CATL / tidak terbaca.');
       return;
     }
@@ -224,7 +229,7 @@
             if (row.base.cap && row.base.cap[f]) { o.base.cap = o.base.cap || {}; o.base.cap[f] = true; }
           }
         }
-        if (!o.thumb && row.thumb) { o.thumb = row.thumb; o.photo = row.id; } else DB.del('photos', row.id).catch(() => {});
+        if (!o.thumb && row.thumb) { o.thumb = row.thumb; o.photo = row.id; } else { DB.del('photos', row.id).catch(() => {}); DB.del('orig', row.id).catch(() => {}); }
         c.rows.splice(c.rows.indexOf(row), 1);
         refineAll();
         toast('Foto dobel (ID …' + o.base.data.id.slice(-6) + ') digabung ke ' + cc.name + ' No. ' + (cc.rows.indexOf(o) + 1) +
@@ -326,6 +331,7 @@
     let kos = 0, cek = 0;
     for (const r of rows) for (const f of F5) { const s = fieldState(r, f); if (s === 'kosong') kos++; else if (s !== 'ok' && s !== 'bc' && s !== 'manual') cek++; }
     const target = Math.max(+c.info.pallets || 0, rows.length);
+    renderDocs();
     $('#sum').innerHTML = `<b>${rows.length}</b> / ${target} label · <b style="color:#9a6b00">${cek}</b> perlu dicek · <b style="color:#555">${kos}</b> kolom kosong`;
   }
 
@@ -353,7 +359,7 @@
     document.querySelectorAll('[data-info]').forEach(inp => inp.addEventListener('input', () => {
       let v = inp.value;
       if (['cntr', 'bl', 'loc'].includes(inp.dataset.info)) { const p = inp.selectionStart; v = v.toUpperCase(); inp.value = v; try { inp.setSelectionRange(p, p); } catch (e) { /* */ } }
-      cont().info[inp.dataset.info] = v; save(); if (inp.dataset.info === 'pallets') render();
+      cont().info[inp.dataset.info] = v; save(); if (inp.dataset.info === 'pallets') render(); if (inp.dataset.info === 'cntr') renderSend();
     }));
     $('#btnToday').addEventListener('click', () => {
       const d = new Date(), v = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -383,30 +389,31 @@
         if (r.proc) { const qi = Q.findIndex(q => q.rowId === r.id); if (qi >= 0) { Q.splice(qi, 1); total = Math.max(0, total - 1); } else return toast('Sedang dibaca, tunggu sebentar.'); }
         const filled = F5.some(f => r.data && r.data[f]);
         if (filled && !confirm('Hapus baris No. ' + (cont().rows.indexOf(r) + 1) + (r.data.id ? ' (ID ' + r.data.id + ')' : '') + '?')) return;
-        const c = cont(); c.rows.splice(c.rows.indexOf(r), 1); DB.del('photos', r.photo || r.id).catch(() => {});
+        const c = cont(); c.rows.splice(c.rows.indexOf(r), 1); DB.del('photos', r.photo || r.id).catch(() => {}); DB.del('orig', r.photo || r.id).catch(() => {});
         refineAll(); render(); save();
       } else if (a.dataset.act === 'view') openViewer(r);
     });
     $('#btnAddRow').addEventListener('click', () => {
       const c = cont();
-      c.rows.push({ id: uid(), file: '(manual)', base: { data: {}, src: {}, conf: {} }, data: {}, src: {}, conf: {}, flag: {}, orig: {} });
+      c.rows.push({ id: uid(), seq: nextSeq(c), file: '(manual)', base: { data: {}, src: {}, conf: {} }, data: {}, src: {}, conf: {}, flag: {}, orig: {} });
       refineAll(); render(); save();
       const last = document.querySelector('#rows .row:last-child input'); if (last) last.focus();
     });
     $('#btnExport').addEventListener('click', exportExcel);
     $('#btnDelCont').addEventListener('click', () => {
       const c = cont();
-      if (c.rows.some(r => r.proc)) return toast('Tunggu sampai semua foto selesai dibaca.');
+      if (c.rows.some(r => r.proc) || docBusy || sending) return toast('Tunggu sampai semua foto selesai diproses / terkirim.');
       if (!confirm('Hapus "' + c.name + '" beserta ' + c.rows.length + ' barisnya?')) return;
-      c.rows.forEach(r => DB.del('photos', r.photo || r.id).catch(() => {}));
+      c.rows.forEach(r => { DB.del('photos', r.photo || r.id).catch(() => {}); DB.del('orig', r.photo || r.id).catch(() => {}); });
+      (c.docs || []).forEach(d => { DB.del('photos', d.id).catch(() => {}); DB.del('orig', d.id).catch(() => {}); });
       S.conts.splice(S.conts.indexOf(c), 1);
       if (!S.conts.length) newCont(); S.active = S.conts[Math.max(0, S.conts.length - 1)].id;
       refineAll(); render(); save();
     });
     $('#btnReset').addEventListener('click', async () => {
-      if (busy || Q.length) return toast('Tunggu sampai semua foto selesai dibaca.');
+      if (busy || Q.length || sending || docBusy) return toast('Tunggu sampai semua foto selesai dibaca / terkirim.');
       if (!confirm('Mulai baru? SEMUA container, data & foto di aplikasi ini akan dihapus.\n(Excel yang sudah diunduh tidak terpengaruh.)')) return;
-      await DB.clear('photos').catch(() => {});
+      await DB.clear('photos').catch(() => {}); await DB.clear('orig').catch(() => {});
       S = { conts: [], active: null, next: 1 }; newCont(); render(); save(); toast('Data dikosongkan.');
     });
     $('#vclose').addEventListener('click', closeViewer);
@@ -443,10 +450,12 @@
       refineAll();
       const conts = S.conts.filter(c => c.rows.some(r => !r.proc) || Object.keys(c.info).some(k => c.info[k] && c.info[k] !== INFO_DEFAULT[k]));
       if (!conts.length) { toast('Belum ada data untuk diekspor.'); return; }
+      const noDate = CatlExcel.missingDate(conts);
+      if (noDate.length) { S.active = noDate[0].id; setInfoOpen(true); render(); toast('Isi Warehouse Entry Date (tanggal bongkar) untuk: ' + noDate.map(c => c.name).join(', ')); return; }
       const buf = await CatlExcel.buildWorkbook(conts, c => c.rows.filter(r => !r.proc), { markRed: $('#markRed').checked });
       const d = new Date(), p2 = n => String(n).padStart(2, '0');
       const tag = conts.length === 1 && conts[0].info.cntr ? ' - ' + conts[0].info.cntr : '';
-      const name = `Data Label CATL${tag} - ${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}${p2(d.getMinutes())}.xlsx`;
+      const name = `Data Label CATL Gabungan (Summary & Detail)${tag} - ${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}${p2(d.getMinutes())}.xlsx`;
       const blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
       lastExport = { blob, name };
       if (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) openExportSheet();   // HP: pilih Bagikan / Simpan dengan ketukan sendiri
@@ -454,6 +463,271 @@
     } catch (e) {
       toast('Gagal membuat Excel: ' + e.message);
     } finally { btn.disabled = false; }
+  }
+
+  // ============================================================ FOTO DOKUMENTASI + KIRIM KE LAPTOP
+  const DOC_TYPES = [
+    ['container', '01_CONTAINER', 'Container'], ['seal', '02_SEAL', 'Seal'], ['tally', '03_TALLY_SHEET', 'Tally Sheet'],
+    ['pintu', '04_PINTU_CONTAINER', 'Pintu container'], ['muatan', '05_ISI_MUATAN', 'Isi muatan'],
+    ['kosong', '06_CONTAINER_KOSONG', 'Container kosong (selesai bongkar)'], ['dopod', '07_DO_POD', 'DO / POD'], ['truk', '08_TRUK', 'Truk (plat nomor)'],
+  ];
+  const LABEL_PREFIX = '09_LABEL';
+  const UP = { ok: false, root: '' };
+  let docTarget = null;   // jenis foto yang sedang diambil
+  let docBusy = 0;        // foto dokumentasi yang masih diproses
+
+  async function prepDocImage(file) {   // pratinjau 1200px + thumbnail (tanpa dibaca OCR)
+    const bmp = await decode(file);
+    const w = bmp.width || bmp.naturalWidth, h = bmp.height || bmp.naturalHeight;
+    if (!w || !h) throw new Error('gambar kosong');
+    const ps = Math.min(1, 1200 / Math.max(w, h));
+    const pv = canvasOf(bmp, Math.round(w * ps), Math.round(h * ps));
+    const preview = await new Promise(r => pv.toBlob(r, 'image/jpeg', 0.78));
+    const ts = 160 / Math.max(w, h), th = canvasOf(bmp, Math.max(1, Math.round(w * ts)), Math.max(1, Math.round(h * ts)));
+    const thumb = th.toDataURL('image/jpeg', 0.7);
+    if (bmp.close) bmp.close();
+    return { preview, thumb, w, h };
+  }
+  async function addDocs(type, files) {
+    files = [...files].filter(f => f && (/^image\//.test(f.type) || /\.(jpe?g|png|webp|heic|heif)$/i.test(f.name || '')));
+    if (!files.length) return;
+    const c = cont(); c.docs = c.docs || [];
+    docBusy++; renderSend();
+    try { for (const f of files) {
+      try {
+        const p = await prepDocImage(f);
+        const id = uid();
+        await DB.put('photos', id, p.preview);
+        if (UP.ok) await DB.put('orig', id, f).catch(() => {});   // foto asli resolusi penuh (hanya bila bisa dikirim ke laptop)
+        const seq = (c.docs.filter(d => d.type === type).reduce((m, d) => Math.max(m, d.seq || 0), 0)) + 1;
+        c.docs.push({ id, type, seq, thumb: p.thumb, file: f.name || 'foto', at: Date.now() });
+        renderDocs(); save();
+      } catch (e) { toast('Foto gagal diproses: ' + e.message); }
+    } } finally { docBusy--; renderSend(); }
+    renderDocs(); save();
+  }
+  function renderDocs() {
+    const c = cont(); c.docs = c.docs || [];
+    const html = DOC_TYPES.map(([t, , label], i) => {
+      const list = c.docs.filter(d => d.type === t);
+      const th = list.map(d => `<span class="dthumb"><img src="${d.thumb}" data-doc-view="${d.id}" alt="${esc(label)}"><button class="dx" data-doc-del="${d.id}" title="Hapus foto">✕</button></span>`).join('');
+      return `<div class="slot ${list.length ? 'done' : ''}" data-type="${t}">
+        <div class="slot-h"><span class="slot-no">${i + 1}</span><b>${esc(label)}</b><span class="slot-cnt">${list.length ? '✓ ' + list.length : 'belum'}</span></div>
+        <div class="slot-body">${th}<button class="slot-btn" data-doc-cam="${t}" title="Ambil foto">📷</button><button class="slot-btn sm" data-doc-pick="${t}" title="Pilih dari galeri">🖼</button></div></div>`;
+    }).join('');
+    $('#docs').innerHTML = html;
+    const n = DOC_TYPES.filter(([t]) => c.docs.some(d => d.type === t)).length;
+    $('#docSum').textContent = n + ' / ' + DOC_TYPES.length + ' jenis foto';
+    renderSend();
+  }
+  function renderSend() {
+    const c = cont();
+    const local = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+    $('#btnSend').hidden = !UP.ok;
+    $('#btnSend').disabled = sending || docBusy > 0;
+    $('#sendHint').hidden = UP.ok;
+    $('#btnSendLbl').textContent = local ? 'Simpan ke Folder Laptop' : 'Kirim ke Laptop';
+    $('#btnSendSub').textContent = UP.ok ? (UP.root + '\\' + (safeCont(c.info.cntr) || '<No Container>')) : '';
+    $('#sendStatus').textContent = c.sent ? ('Terakhir dikirim: ' + new Date(c.sent.at).toLocaleString('id-ID') + ' · ' + c.sent.n + ' file → ' + c.sent.path) : '';
+  }
+  const safeCont = v => String(v || '').toUpperCase().replace(/[^A-Z0-9._-]/g, '').replace(/^[._-]+/, '').slice(0, 40);
+  const extOf = (blob) => /png/i.test(blob.type) ? 'png' : (/webp/i.test(blob.type) ? 'webp' : 'jpg');
+
+  // daftar file untuk 1 container: foto asli + REKAP_BARANG.xlsx + DOKUMENTASI_CONTAINER.pdf
+  async function photoFiles(c) {
+    const out = [];
+    for (const [t, prefix, label] of DOC_TYPES) {
+      const list = (c.docs || []).filter(d => d.type === t);
+      for (let i = 0; i < list.length; i++) {
+        const d = list[i];
+        let blob = await DB.get('orig', d.id).catch(() => null);
+        if (!blob || !/^image\/(jpe?g|png|webp)$/i.test(blob.type)) blob = await DB.get('photos', d.id).catch(() => null);
+        const sq = d.seq || (i + 1);
+        if (blob) out.push({ name: prefix + (sq > 1 ? '_' + sq : '') + '.' + extOf(blob), blob, caption: label + (list.length > 1 ? ' (' + (i + 1) + ')' : ''), preview: d.id, kind: 'doc' });
+      }
+    }
+    const rows = c.rows.filter(r => !r.proc);
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i], key = r.photo || r.id;
+      let blob = await DB.get('orig', key).catch(() => null);
+      if (!blob || !/^image\/(jpe?g|png|webp)$/i.test(blob.type)) blob = await DB.get('photos', key).catch(() => null);
+      if (!blob) continue;
+      out.push({ name: LABEL_PREFIX + '_PALLET_' + String(r.seq || (i + 1)).padStart(3, '0') + '.' + extOf(blob), blob, caption: 'Label No. ' + (i + 1) + (r.data && r.data.id ? ' · ' + r.data.id : ''), preview: key, kind: 'label' });
+    }
+    return out;
+  }
+  const blobToDataURL = b => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => rej(fr.error); fr.readAsDataURL(b); });
+  const imgSize = src => new Promise(res => { const im = new Image(); im.onload = () => res({ w: im.naturalWidth, h: im.naturalHeight }); im.onerror = () => res({ w: 4, h: 3 }); im.src = src; });
+
+  async function buildPdf(c, photos, onStep) {
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true });
+    const W = 210, M = 12, info = c.info || {};
+    const no = info.cntr || c.name;
+    const fmtD = v => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v || ''); return m ? m[3] + '-' + m[2] + '-' + m[1] : (v || '-'); };
+    const rows = c.rows.filter(r => !r.proc);
+    let y = M;
+    doc.setFillColor(31, 58, 95); doc.rect(0, 0, W, 24, 'F');
+    doc.setTextColor(255, 255, 255); doc.setFont('helvetica', 'bold'); doc.setFontSize(16);
+    doc.text('DOKUMENTASI CONTAINER', M, 11); doc.setFontSize(12); doc.text(String(no), M, 18.5);
+    doc.setTextColor(31, 41, 55); y = 32;
+    const kv = [['No. Container', info.cntr || '-'], ['BL No.', info.bl || '-'], ['Kendaraan', info.veh || '-'], ['Storage Location', info.loc || '-'],
+      ['Tanggal masuk', fmtD(info.date)], ['Jam', info.time || '-'], ['Jumlah label', rows.length + (info.pallets ? ' / ' + info.pallets : '')],
+      ['Foto dokumentasi', String((c.docs || []).length)], ['Dibuat', new Date().toLocaleString('id-ID')]];
+    doc.setFontSize(10);
+    kv.forEach(([k, v], i) => {
+      const cx = M + (i % 2) * 93, cy = y + Math.floor(i / 2) * 7;
+      doc.setFont('helvetica', 'normal'); doc.setTextColor(107, 114, 128); doc.text(k, cx, cy);
+      doc.setFont('helvetica', 'bold'); doc.setTextColor(31, 41, 55); doc.text(String(v), cx + 34, cy);
+    });
+    y += Math.ceil(kv.length / 2) * 7 + 4;
+    // tabel label
+    const cols = [['No', 9], ['ID', 52], ['Batch', 25], ['Material P/N', 38], ['Supplier Batch', 36], ['Prod. Date', 26]];
+    const head = () => {
+      doc.setFillColor(221, 235, 247); doc.rect(M, y - 4.5, W - 2 * M, 6.5, 'F');
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(8.5); doc.setTextColor(31, 41, 55);
+      let x = M + 1; cols.forEach(([t, w]) => { doc.text(t, x, y); x += w; }); y += 6.5;
+    };
+    head();
+    doc.setFont('helvetica', 'normal');
+    rows.forEach((r, i) => {
+      if (y > 285) { doc.addPage(); y = M + 6; head(); doc.setFont('helvetica', 'normal'); }
+      const d = r.data || {}, vals = [String(i + 1), d.id || '', d.batch || '', d.pn || '', d.supp || '', d.date || ''];
+      let x = M + 1;
+      vals.forEach((v, k) => {
+        const f = ['', 'id', 'batch', 'pn', 'supp', 'date'][k];
+        if (f && r.flag && r.flag[f]) doc.setTextColor(192, 0, 0); else doc.setTextColor(31, 41, 55);
+        doc.text(v || (k ? '—' : ''), x, y); x += cols[k][1];
+      });
+      doc.setDrawColor(226, 230, 236); doc.line(M, y + 1.8, W - M, y + 1.8);
+      y += 5.6;
+    });
+    doc.setTextColor(31, 41, 55);
+    // foto
+    const docsP = photos.filter(p => p.kind === 'doc'), labs = photos.filter(p => p.kind === 'label');
+    const put = async (p, x, yy, bw, bh) => {
+      const blob = await DB.get('photos', p.preview).catch(() => null) || p.blob;
+      const url = await blobToDataURL(blob), s = await imgSize(url);
+      const k = Math.min(bw / s.w, (bh - 7) / s.h), iw = s.w * k, ih = s.h * k;
+      doc.addImage(url, 'JPEG', x + (bw - iw) / 2, yy, iw, ih, undefined, 'FAST');
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(9); doc.text(p.caption, x + bw / 2, yy + ih + 5, { align: 'center' });
+    };
+    for (let i = 0; i < docsP.length; i += 2) {
+      doc.addPage(); if (onStep) onStep('PDF: foto dokumentasi ' + (i + 1) + '/' + docsP.length);
+      await put(docsP[i], M, M, W - 2 * M, 133);
+      if (docsP[i + 1]) await put(docsP[i + 1], M, M + 140, W - 2 * M, 133);
+    }
+    for (let i = 0; i < labs.length; i += 6) {
+      doc.addPage(); if (onStep) onStep('PDF: foto label ' + (i + 1) + '/' + labs.length);
+      for (let k = 0; k < 6 && labs[i + k]; k++) {
+        const bw = (W - 2 * M - 6) / 2, bh = 88, x = M + (k % 2) * (bw + 6), yy = M + Math.floor(k / 2) * (bh + 3);
+        await put(labs[i + k], x, yy, bw, bh);
+      }
+    }
+    const n = doc.getNumberOfPages();
+    for (let i = 1; i <= n; i++) { doc.setPage(i); doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(150, 150, 150); doc.text(no + ' · hal ' + i + '/' + n, W - M, 292, { align: 'right' }); }
+    return doc.output('blob');
+  }
+  async function buildRekap(c) {
+    if (CatlExcel.missingDate([c]).length) throw new Error('isi dulu Warehouse Entry Date (tanggal bongkar)');
+    const buf = await CatlExcel.buildWorkbook([c], cc => cc.rows.filter(r => !r.proc), { markRed: $('#markRed').checked });
+    return new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  }
+  function sendProgress(txt, frac) {
+    $('#sendProg').hidden = txt === null;
+    if (txt !== null) { $('#sendProgTxt').textContent = txt; $('#sendBar').style.width = Math.round((frac || 0) * 100) + '%'; }
+  }
+  let sending = false, sendAbort = false, sendCtl = null;
+  async function sendToLaptop() {
+    if (sending) return;
+    if (busy || Q.length || docBusy) return toast('Tunggu sampai semua foto label selesai dibaca.');
+    const c = cont(), folder = safeCont(c.info.cntr);
+    if (!folder) { setInfoOpen(true); toast('Isi No. Container dulu (dipakai sebagai nama folder di laptop).'); const i = document.querySelector('[data-info="cntr"]'); if (i) i.focus(); return; }
+    sending = true; $('#btnSend').disabled = true;
+    try {
+      refineAll();
+      sendProgress('Menyiapkan foto…', 0);
+      const photos = await photoFiles(c);
+      sendProgress('Membuat REKAP_BARANG.xlsx…', 0.02);
+      const files = photos.map(p => ({ name: p.name, blob: p.blob }));
+      files.push({ name: 'REKAP_BARANG.xlsx', blob: await buildRekap(c) });
+      sendProgress('Membuat DOKUMENTASI_CONTAINER.pdf…', 0.04);
+      files.push({ name: 'DOKUMENTASI_CONTAINER.pdf', blob: await buildPdf(c, photos, s => sendProgress(s, 0.05)) });
+      const total = files.reduce((a, f) => a + f.blob.size, 0);
+      let sent = 0, path = '', failed = [], notes = [];
+      sendAbort = false;
+      for (let i = 0; i < files.length && !sendAbort; i++) {
+        const f = files[i];
+        sendProgress('Mengirim ' + (i + 1) + ' / ' + files.length + ' · ' + f.name, sent / total);
+        let ok = false, err = '';
+        for (let tries = 0; tries < 3 && !ok && !sendAbort; tries++) {
+          const ac = new AbortController(); sendCtl = ac;
+          const tm = setTimeout(() => ac.abort(), 30000 + f.blob.size / 100);   // ±100 KB/detik minimum
+          try {
+            const r = await fetch('upload/' + encodeURIComponent(folder) + '/' + encodeURIComponent(f.name), { method: 'POST', body: f.blob, headers: { 'Content-Type': 'application/octet-stream' }, signal: ac.signal });
+            const j = await r.json().catch(() => ({}));
+            if (r.ok && j.ok) { ok = true; path = j.path || path; if (j.note && j.note !== 'sama' && j.note.indexOf('dibuka') >= 0) notes.push(f.name + ': ' + j.note); }
+            else err = j.error || ('HTTP ' + r.status);
+          } catch (e) { err = ac.signal.aborted ? (sendAbort ? 'dibatalkan' : 'waktu habis') : e.message; if (!sendAbort) await new Promise(res => setTimeout(res, 1200)); }
+          finally { clearTimeout(tm); sendCtl = null; }
+        }
+        if (ok) sent += f.blob.size; else failed.push(f.name + ' (' + err + ')');
+      }
+      if (sendAbort) throw new Error('dibatalkan – ' + (files.length - failed.length) + ' file sudah terkirim sebelum dibatalkan');
+      if (failed.length) throw new Error(failed.length + ' file gagal: ' + failed.slice(0, 3).join(', ') + (failed.length > 3 ? ', …' : ''));
+      if (notes.length) toast(notes.join(' · '));
+      const dir = path ? path.replace(/[\\/][^\\/]*$/, '') : UP.root + '\\' + folder;
+      c.sent = { at: Date.now(), n: files.length, path: dir };
+      save(); sendProgress(null); renderSend();
+      toast('Terkirim ' + files.length + ' file ke laptop: ' + dir);
+    } catch (e) {
+      sendProgress(null);
+      toast('Gagal mengirim: ' + e.message + '. Pastikan laptop menyala & WiFi sama, lalu coba lagi.');
+      $('#sendStatus').textContent = 'Gagal: ' + e.message;
+    } finally { sending = false; $('#btnSend').disabled = false; }
+  }
+  async function downloadPdf() {
+    if (busy || Q.length || docBusy) return toast('Tunggu sampai semua foto label selesai dibaca.');
+    const c = cont(), btn = $('#btnPdf'); btn.disabled = true;
+    try {
+      refineAll(); sendProgress('Membuat PDF…', 0);
+      const photos = await photoFiles(c);
+      const blob = await buildPdf(c, photos, s => sendProgress(s, 0.5));
+      sendProgress(null);
+      lastExport = { blob, name: 'DOKUMENTASI_CONTAINER ' + (safeCont(c.info.cntr) || c.name) + '.pdf' };
+      if (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) openExportSheet(); else { saveExport(); toast('PDF diunduh: ' + lastExport.name); }
+    } catch (e) { sendProgress(null); toast('Gagal membuat PDF: ' + e.message); } finally { btn.disabled = false; }
+  }
+  async function checkUpload() {
+    try {
+      const r = await fetch('info', { cache: 'no-store' }); if (!r.ok) throw 0;
+      const j = await r.json(); UP.ok = !!(j && j.app === 'catl-scan' && j.upload); UP.root = j.saveRoot || 'D:\\GAP_WAREHOUSE';
+    } catch (e) { UP.ok = false; }
+    renderSend();
+  }
+  function bindDocs() {
+    $('#docs').addEventListener('click', async e => {
+      const cam = e.target.closest('[data-doc-cam]'), pick = e.target.closest('[data-doc-pick]');
+      const del = e.target.closest('[data-doc-del]'), view = e.target.closest('[data-doc-view]');
+      if (cam) { docTarget = cam.dataset.docCam; $('#inDoc').dataset.type = docTarget; $('#inDoc').click(); }
+      else if (pick) { docTarget = pick.dataset.docPick; $('#inDocPick').dataset.type = docTarget; $('#inDocPick').click(); }
+      else if (del) {
+        const c = cont(), d = (c.docs || []).find(x => x.id === del.dataset.docDel); if (!d) return;
+        if (!confirm('Hapus foto ini?')) return;
+        c.docs.splice(c.docs.indexOf(d), 1); DB.del('photos', d.id).catch(() => {}); DB.del('orig', d.id).catch(() => {});
+        renderDocs(); save();
+      } else if (view) {
+        const c = cont(), d = (c.docs || []).find(x => x.id === view.dataset.docView); if (!d) return;
+        const t = DOC_TYPES.find(x => x[0] === d.type);
+        openViewer({ id: d.id, photo: d.id, thumb: d.thumb, file: (t ? t[2] : '') });
+      }
+    });
+    const onDoc = e => { const t = e.target.dataset.type || docTarget; if (t) addDocs(t, e.target.files); e.target.value = ''; };
+    $('#inDoc').addEventListener('change', onDoc);
+    $('#inDocPick').addEventListener('change', onDoc);
+    $('#btnSend').addEventListener('click', sendToLaptop);
+    $('#btnSendCancel').addEventListener('click', () => { sendAbort = true; if (sendCtl) sendCtl.abort(); });
+    $('#btnPdf').addEventListener('click', downloadPdf);
   }
 
   // ---- serah-terima file Excel (di HP harus lewat ketukan langsung supaya tidak diblokir browser/APK)
@@ -502,7 +776,7 @@
 
   // ------------------------------------------------------------ mulai
   async function boot() {
-    bind(); bindExportSheet();
+    bind(); bindExportSheet(); bindDocs();
     await DB.open();
     try {
       const st = await DB.get('kv', 'state');
@@ -513,9 +787,15 @@
       }
     } catch (e) { /* data lama rusak -> mulai baru */ }
     if (!S.conts.length) newCont();
+    for (const c of S.conts) { c.docs = c.docs || []; let m = 0; for (const r of c.rows) { if (!r.seq) r.seq = ++m; else m = Math.max(m, r.seq); } if (!c.nextSeq || c.nextSeq <= m) c.nextSeq = m + 1; }
     refineAll(); setInfoOpen(cont().rows.length === 0); render();
+    (async () => {   // hapus foto yang tidak dipakai lagi (mis. baris terhapus saat aplikasi tertutup)
+      const used = new Set();
+      for (const c of S.conts) { c.rows.forEach(r => { used.add(r.photo || r.id); used.add(r.id); }); (c.docs || []).forEach(d => used.add(d.id)); }
+      for (const st of ['photos', 'orig']) { const ks = await DB.keys(st).catch(() => []) || []; for (const k of ks) if (!used.has(k)) DB.del(st, k).catch(() => {}); }
+    })();
     if (!DB.db) toast('Perhatian: penyimpanan browser tidak tersedia – data hilang bila halaman ditutup.');
-    startWorker(); phoneInfo();
+    startWorker(); phoneInfo(); checkUpload();
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
   }
